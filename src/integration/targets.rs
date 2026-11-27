@@ -7,11 +7,11 @@ use serde_json::{json, Map, Value};
 use super::claude_settings::{
     install as install_claude_settings, uninstall as uninstall_claude_settings,
 };
-use super::command::hook_command;
 #[cfg(windows)]
 use super::command::powershell_encoded_hook_command;
 #[cfg(not(windows))]
 use super::command::shell_single_quote;
+use super::command::{hook_command, legacy_bash_hook_command};
 use super::config_edit::{
     build_codex_config_with_hooks, build_kimi_config_with_hooks, ensure_command_hook,
     ensure_direct_command_hook, ensure_flat_command_hook, ensure_hermes_plugin_enabled,
@@ -22,8 +22,9 @@ use super::config_edit::{
 use super::config_file::{check_config_targets, write_config};
 use super::env::{
     antigravity_cli_dir, claude_dir, codex_dir, copilot_dir, cursor_dir, devin_dir, droid_dir,
-    grok_dir, hermes_dir, hermes_plugin_dir, kilo_dir, kimi_dir, letta_dir, mastracode_dir,
-    omp_extension_dir, opencode_dir, opencode_state_dir, pi_extension_dir, qodercli_dir, qwen_dir,
+    grok_dir, hermes_dir, hermes_plugin_dir, jcode_dir, kilo_dir, kimi_dir, letta_dir,
+    mastracode_dir, omp_extension_dir, opencode_dir, opencode_state_dir, pi_extension_dir,
+    qodercli_dir, qwen_dir,
 };
 use super::file_ops::{
     make_executable, remove_dir_all_if_exists, remove_file_if_exists, remove_legacy_bash_hook_file,
@@ -37,11 +38,12 @@ use super::types::{
     ClaudeUninstallResult, CodexInstallPaths, CodexUninstallResult, CopilotInstallPaths,
     CopilotUninstallResult, CursorInstallPaths, CursorUninstallResult, DevinInstallPaths,
     DevinUninstallResult, DroidInstallPaths, DroidUninstallResult, GrokInstallPaths,
-    GrokUninstallResult, HermesInstallPaths, HermesUninstallResult, KiloInstallPaths,
-    KiloUninstallResult, KimiInstallPaths, KimiUninstallResult, LettaInstallPaths,
-    LettaUninstallResult, MastracodeInstallPaths, MastracodeUninstallResult, OmpInstallPaths,
-    OmpUninstallResult, OpenCodeInstallPaths, OpenCodeUninstallResult, PiUninstallResult,
-    QodercliInstallPaths, QodercliUninstallResult, QwenInstallPaths, QwenUninstallResult,
+    GrokUninstallResult, HermesInstallPaths, HermesUninstallResult, JcodeInstallPaths,
+    JcodeUninstallResult, KiloInstallPaths, KiloUninstallResult, KimiInstallPaths,
+    KimiUninstallResult, LettaInstallPaths, LettaUninstallResult, MastracodeInstallPaths,
+    MastracodeUninstallResult, OmpInstallPaths, OmpUninstallResult, OpenCodeInstallPaths,
+    OpenCodeUninstallResult, PiUninstallResult, QodercliInstallPaths, QodercliUninstallResult,
+    QwenInstallPaths, QwenUninstallResult,
 };
 use super::{
     ANTIGRAVITY_CLI_HOOK_ASSET, ANTIGRAVITY_CLI_HOOK_BLOCK_NAME, ANTIGRAVITY_CLI_HOOK_EVENTS,
@@ -53,15 +55,16 @@ use super::{
     DROID_HOOK_EVENTS, DROID_HOOK_INSTALL_NAME, DROID_REMOVED_LIFECYCLE_HOOK_EVENTS,
     GROK_HOOK_ASSET, GROK_HOOK_CONFIG_INSTALL_NAME, GROK_HOOK_INSTALL_NAME,
     HERMES_PLUGIN_INIT_ASSET, HERMES_PLUGIN_INIT_INSTALL_NAME, HERMES_PLUGIN_MANIFEST_ASSET,
-    HERMES_PLUGIN_MANIFEST_INSTALL_NAME, KILO_PLUGIN_ASSET, KILO_PLUGIN_INSTALL_NAME,
-    KIMI_HOOK_ASSET, KIMI_HOOK_INSTALL_NAME, LETTA_HOOK_ASSET, LETTA_HOOK_INSTALL_NAME,
-    LETTA_HOOK_TIMEOUT_MS, MASTRACODE_HOOK_ASSET, MASTRACODE_HOOK_EVENTS,
-    MASTRACODE_HOOK_INSTALL_NAME, MASTRACODE_HOOK_TIMEOUT_MS, MASTRACODE_REMOVED_HOOK_EVENTS,
-    OMP_EXTENSION_ASSET, OMP_EXTENSION_INSTALL_NAME, OPENCODE_PLUGIN_ASSET,
-    OPENCODE_PLUGIN_INSTALL_NAME, OPENCODE_TUI_PLUGIN_ASSET, OPENCODE_TUI_PLUGIN_INSTALL_NAME,
-    OPENCODE_TUI_PLUGIN_SPEC, PI_EXTENSION_ASSET, PI_EXTENSION_INSTALL_NAME, QODERCLI_HOOK_ASSET,
-    QODERCLI_HOOK_EVENTS, QODERCLI_HOOK_INSTALL_NAME, QODERCLI_REMOVED_LIFECYCLE_HOOK_EVENTS,
-    QWEN_HOOK_ASSET, QWEN_HOOK_EVENTS, QWEN_HOOK_INSTALL_NAME,
+    HERMES_PLUGIN_MANIFEST_INSTALL_NAME, JCODE_HOOK_ASSET, JCODE_HOOK_INSTALL_NAME,
+    KILO_PLUGIN_ASSET, KILO_PLUGIN_INSTALL_NAME, KIMI_HOOK_ASSET, KIMI_HOOK_INSTALL_NAME,
+    LETTA_HOOK_ASSET, LETTA_HOOK_INSTALL_NAME, LETTA_HOOK_TIMEOUT_MS, MASTRACODE_HOOK_ASSET,
+    MASTRACODE_HOOK_EVENTS, MASTRACODE_HOOK_INSTALL_NAME, MASTRACODE_HOOK_TIMEOUT_MS,
+    MASTRACODE_REMOVED_HOOK_EVENTS, OMP_EXTENSION_ASSET, OMP_EXTENSION_INSTALL_NAME,
+    OPENCODE_PLUGIN_ASSET, OPENCODE_PLUGIN_INSTALL_NAME, OPENCODE_TUI_PLUGIN_ASSET,
+    OPENCODE_TUI_PLUGIN_INSTALL_NAME, OPENCODE_TUI_PLUGIN_SPEC, PI_EXTENSION_ASSET,
+    PI_EXTENSION_INSTALL_NAME, QODERCLI_HOOK_ASSET, QODERCLI_HOOK_EVENTS,
+    QODERCLI_HOOK_INSTALL_NAME, QODERCLI_REMOVED_LIFECYCLE_HOOK_EVENTS, QWEN_HOOK_ASSET,
+    QWEN_HOOK_EVENTS, QWEN_HOOK_INSTALL_NAME,
 };
 
 fn ensure_extension_dir(dir: &Path, agent: &str) -> io::Result<()> {
@@ -1775,5 +1778,337 @@ pub(crate) fn uninstall_grok() -> io::Result<GrokUninstallResult> {
         config_path,
         removed_hook_file,
         removed_config_file,
+    })
+}
+
+pub(crate) fn jcode_hook_command(hook_path: &Path) -> String {
+    #[cfg(windows)]
+    {
+        hook_command(hook_path, Some("session"))
+    }
+    #[cfg(not(windows))]
+    {
+        format!(
+            "sh {} session",
+            shell_single_quote(&hook_path.display().to_string())
+        )
+    }
+}
+
+fn is_herdr_jcode_hook_command(entry: &str, hook_path: &Path) -> bool {
+    let trimmed = entry.trim();
+    if trimmed == jcode_hook_command(hook_path)
+        || trimmed == hook_command(hook_path, Some("session"))
+        || trimmed == legacy_bash_hook_command(hook_path, Some("session"))
+    {
+        return true;
+    }
+
+    let hook_path_text = hook_path.display().to_string();
+    if trimmed.contains(&hook_path_text) {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        let legacy_path = hook_path.with_file_name("herdr-agent-session.sh");
+        if trimmed.contains(&legacy_path.display().to_string()) {
+            return true;
+        }
+    }
+
+    false
+}
+
+pub(crate) fn jcode_hook_config_is_valid(hook_path: &Path) -> bool {
+    let Some(config_dir) = hook_path.parent().and_then(Path::parent) else {
+        return false;
+    };
+    let config_path = config_dir.join("config.toml");
+    let Ok(content) = fs::read_to_string(config_path) else {
+        return false;
+    };
+    let Ok(doc) = content.parse::<toml_edit::DocumentMut>() else {
+        return false;
+    };
+    let expected = jcode_hook_command(hook_path);
+    let Some(session_start) = doc
+        .get("hooks")
+        .and_then(toml_edit::Item::as_table_like)
+        .and_then(|hooks| hooks.get("session_start"))
+    else {
+        return false;
+    };
+
+    if let Some(value) = session_start.as_str() {
+        return value == expected;
+    }
+    if let Some(array) = session_start.as_array() {
+        let mut matched = false;
+        for item in array.iter() {
+            let Some(value) = item.as_str() else {
+                return false;
+            };
+            if value == expected {
+                matched = true;
+            }
+        }
+        return matched;
+    }
+    false
+}
+
+fn ensure_jcode_session_start_hook_in_table(
+    hooks: &mut dyn toml_edit::TableLike,
+    config_path: &Path,
+    hook_path: &Path,
+    command: &str,
+) -> io::Result<()> {
+    match hooks.get("session_start") {
+        None | Some(toml_edit::Item::None) => {
+            hooks.insert("session_start", toml_edit::value(command));
+            Ok(())
+        }
+        Some(item) if item.is_str() => {
+            let existing = item.as_str().unwrap_or_default();
+            if existing.trim().is_empty() || is_herdr_jcode_hook_command(existing, hook_path) {
+                hooks.insert("session_start", toml_edit::value(command));
+            } else {
+                let mut array = toml_edit::Array::new();
+                array.push(existing);
+                array.push(command);
+                hooks.insert("session_start", toml_edit::value(array));
+            }
+            Ok(())
+        }
+        Some(item) if item.is_array() => {
+            let array = item.as_array().ok_or_else(|| {
+                io::Error::other(format!(
+                    "jcode config [hooks].session_start at {} must be a string or array of strings",
+                    config_path.display()
+                ))
+            })?;
+            let mut entries = Vec::with_capacity(array.len() + 1);
+            let mut exact_matches = 0usize;
+            let mut other_herdr_matches = 0usize;
+            for element in array.iter() {
+                let Some(value) = element.as_str() else {
+                    return Err(io::Error::other(format!(
+                        "jcode config [hooks].session_start at {} must be a string or array of strings",
+                        config_path.display()
+                    )));
+                };
+                if value == command {
+                    exact_matches += 1;
+                } else if is_herdr_jcode_hook_command(value, hook_path) {
+                    other_herdr_matches += 1;
+                } else {
+                    entries.push(value.to_string());
+                }
+            }
+            if exact_matches == 1 && other_herdr_matches == 0 {
+                return Ok(());
+            }
+            let mut updated = toml_edit::Array::new();
+            for entry in entries {
+                updated.push(entry);
+            }
+            updated.push(command);
+            hooks.insert("session_start", toml_edit::value(updated));
+            Ok(())
+        }
+        Some(_) => Err(io::Error::other(format!(
+            "jcode config [hooks].session_start at {} must be a string or array of strings",
+            config_path.display()
+        ))),
+    }
+}
+
+fn build_jcode_config_with_session_hook(
+    existing: &str,
+    config_path: &Path,
+    hook_path: &Path,
+) -> io::Result<String> {
+    let mut doc = if existing.trim().is_empty() {
+        toml_edit::DocumentMut::new()
+    } else {
+        existing.parse::<toml_edit::DocumentMut>().map_err(|err| {
+            io::Error::other(format!("failed to parse {}: {err}", config_path.display()))
+        })?
+    };
+
+    let command = jcode_hook_command(hook_path);
+    if !doc.contains_key("hooks") {
+        doc.insert("hooks", toml_edit::Item::Table(toml_edit::Table::new()));
+    }
+
+    let hooks = doc
+        .get_mut("hooks")
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "jcode config [hooks] at {} must be a TOML table",
+                config_path.display()
+            ))
+        })?;
+    ensure_jcode_session_start_hook_in_table(hooks, config_path, hook_path, &command)?;
+
+    let mut rendered = doc.to_string();
+    if !rendered.ends_with('\n') {
+        rendered.push('\n');
+    }
+    Ok(rendered)
+}
+
+fn remove_jcode_session_hook_from_config(
+    existing: &str,
+    config_path: &Path,
+    hook_path: &Path,
+) -> io::Result<Option<String>> {
+    let mut doc = existing.parse::<toml_edit::DocumentMut>().map_err(|err| {
+        io::Error::other(format!("failed to parse {}: {err}", config_path.display()))
+    })?;
+
+    let Some(hooks_item) = doc.get_mut("hooks") else {
+        return Ok(None);
+    };
+    let hooks = hooks_item.as_table_like_mut().ok_or_else(|| {
+        io::Error::other(format!(
+            "jcode config [hooks] at {} must be a TOML table",
+            config_path.display()
+        ))
+    })?;
+
+    let mut removed = false;
+    match hooks.get("session_start") {
+        None | Some(toml_edit::Item::None) => return Ok(None),
+        Some(item) if item.is_str() => {
+            let value = item.as_str().unwrap_or_default();
+            if is_herdr_jcode_hook_command(value, hook_path) {
+                hooks.remove("session_start");
+                removed = true;
+            }
+        }
+        Some(item) if item.is_array() => {
+            let array = item.as_array().ok_or_else(|| {
+                io::Error::other(format!(
+                    "jcode config [hooks].session_start at {} must be a string or array of strings",
+                    config_path.display()
+                ))
+            })?;
+            let mut remaining = Vec::with_capacity(array.len());
+            for element in array.iter() {
+                let Some(value) = element.as_str() else {
+                    return Err(io::Error::other(format!(
+                        "jcode config [hooks].session_start at {} must be a string or array of strings",
+                        config_path.display()
+                    )));
+                };
+                if is_herdr_jcode_hook_command(value, hook_path) {
+                    removed = true;
+                } else {
+                    remaining.push(value.to_string());
+                }
+            }
+            if removed {
+                match remaining.as_slice() {
+                    [] => {
+                        hooks.remove("session_start");
+                    }
+                    [single] => {
+                        hooks.insert("session_start", toml_edit::value(single.as_str()));
+                    }
+                    _ => {
+                        let mut updated = toml_edit::Array::new();
+                        for entry in remaining {
+                            updated.push(entry);
+                        }
+                        hooks.insert("session_start", toml_edit::value(updated));
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            return Err(io::Error::other(format!(
+                "jcode config [hooks].session_start at {} must be a string or array of strings",
+                config_path.display()
+            )));
+        }
+    }
+
+    if !removed {
+        return Ok(None);
+    }
+
+    let hooks_is_empty = doc
+        .get("hooks")
+        .and_then(toml_edit::Item::as_table_like)
+        .is_some_and(toml_edit::TableLike::is_empty);
+    if hooks_is_empty {
+        doc.remove("hooks");
+    }
+
+    Ok(Some(doc.to_string()))
+}
+
+pub(crate) fn install_jcode() -> io::Result<JcodeInstallPaths> {
+    let dir = jcode_dir()?;
+    check_config_targets(&dir, &["config.toml"])?;
+    if !dir.is_dir() {
+        return Err(io::Error::other(format!(
+            "jcode config directory not found at {}. install jcode first",
+            dir.display()
+        )));
+    }
+
+    let hooks_dir = dir.join("hooks");
+    let hook_path = hooks_dir.join(JCODE_HOOK_INSTALL_NAME);
+    let config_path = dir.join("config.toml");
+    let existing_config = if config_path.is_file() {
+        fs::read_to_string(&config_path)?
+    } else {
+        String::new()
+    };
+    let new_config =
+        build_jcode_config_with_session_hook(&existing_config, &config_path, &hook_path)?;
+
+    fs::create_dir_all(&hooks_dir)?;
+    fs::write(&hook_path, JCODE_HOOK_ASSET)?;
+    make_executable(&hook_path)?;
+    if new_config != existing_config || !config_path.is_file() {
+        write_config(&config_path, new_config)?;
+    }
+    remove_legacy_bash_hook_file(&hook_path)?;
+
+    Ok(JcodeInstallPaths {
+        hook_path,
+        config_path,
+    })
+}
+
+pub(crate) fn uninstall_jcode() -> io::Result<JcodeUninstallResult> {
+    let dir = jcode_dir()?;
+    check_config_targets(&dir, &["config.toml"])?;
+    let hook_path = dir.join("hooks").join(JCODE_HOOK_INSTALL_NAME);
+    let config_path = dir.join("config.toml");
+
+    let mut updated_config = false;
+    if config_path.is_file() {
+        let existing_config = fs::read_to_string(&config_path)?;
+        if let Some(new_config) =
+            remove_jcode_session_hook_from_config(&existing_config, &config_path, &hook_path)?
+        {
+            write_config(&config_path, new_config)?;
+            updated_config = true;
+        }
+    }
+
+    let removed_hook_file = remove_file_if_exists(&hook_path)?;
+
+    Ok(JcodeUninstallResult {
+        hook_path,
+        config_path,
+        removed_hook_file,
+        updated_config,
     })
 }

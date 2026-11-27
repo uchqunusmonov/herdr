@@ -1412,6 +1412,7 @@ impl TerminalState {
                     "qwen",
                     Some("startup" | "clear" | "resume" | "compact" | "branch")
                 )
+                | ("herdr:jcode", "jcode", Some("startup" | "resume"))
                 | ("herdr:antigravity_cli", "agy", None)
         )
     }
@@ -5464,6 +5465,76 @@ mod tests {
                 session.session_ref.value.as_str()
             )),
             Some(("herdr:claude", "claude", "claude-session"))
+        );
+    }
+
+    #[test]
+    fn jcode_session_start_replaces_same_owner_only_when_process_present_and_keeps_screen_authority(
+    ) {
+        let mut terminal = test_terminal();
+        terminal.set_detected_state(Some(Agent::Jcode), AgentState::Idle);
+
+        assert!(terminal
+            .set_hook_authority_at(
+                "herdr:jcode".into(),
+                "jcode".into(),
+                AgentState::Working,
+                None,
+                crate::agent_resume::AgentSessionRef::id("ses_first"),
+                Some(1),
+                Instant::now(),
+            )
+            .is_none());
+        assert_eq!(terminal.state, AgentState::Idle);
+
+        let initial = terminal
+            .set_agent_session_ref_for_session_start(
+                "herdr:jcode".into(),
+                "jcode".into(),
+                crate::agent_resume::AgentSessionRef::id("ses_first"),
+                Some(10),
+                Some("startup".into()),
+            )
+            .expect("initial jcode session should be accepted");
+        assert!(initial.session_ref_changed);
+
+        let resumed = terminal
+            .set_agent_session_ref_for_session_start(
+                "herdr:jcode".into(),
+                "jcode".into(),
+                crate::agent_resume::AgentSessionRef::id("ses_second"),
+                Some(20),
+                Some("resume".into()),
+            )
+            .expect("resume should replace active jcode session");
+        assert!(resumed.session_ref_changed);
+        assert_eq!(
+            terminal.persisted_agent_session.as_ref().map(|session| (
+                session.source.as_str(),
+                session.agent.as_str(),
+                session.session_ref.value.as_str()
+            )),
+            Some(("herdr:jcode", "jcode", "ses_second"))
+        );
+
+        // When jcode is no longer detected in the foreground, a late startup/resume
+        // session report must not replace the persisted session.
+        terminal.set_detected_state(None, AgentState::Unknown);
+        assert!(terminal
+            .set_agent_session_ref_for_session_start(
+                "herdr:jcode".into(),
+                "jcode".into(),
+                crate::agent_resume::AgentSessionRef::id("ses_stale"),
+                Some(30),
+                Some("startup".into()),
+            )
+            .is_none());
+        assert_eq!(
+            terminal
+                .persisted_agent_session
+                .as_ref()
+                .map(|session| session.session_ref.value.as_str()),
+            Some("ses_second")
         );
     }
 

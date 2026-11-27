@@ -146,6 +146,7 @@ fn clear_integration_path_env() {
     std::env::remove_var(ANTIGRAVITY_CLI_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(GROK_CONFIG_DIR_ENV_VAR);
     std::env::remove_var(GROK_HOME_ENV_VAR);
+    std::env::remove_var(JCODE_HOME_ENV_VAR);
 }
 
 fn kimi_hook_command(hook_path: &Path, action: &str) -> String {
@@ -3771,6 +3772,7 @@ fn bundled_integration_asset_versions_match_expected_versions() {
             MASTRACODE_INTEGRATION_VERSION,
         ),
         ("grok", GROK_HOOK_ASSET, GROK_INTEGRATION_VERSION),
+        ("jcode", JCODE_HOOK_ASSET, JCODE_INTEGRATION_VERSION),
     ] {
         assert_eq!(
             parse_integration_version(asset),
@@ -5324,6 +5326,301 @@ fn grok_dir_honors_grok_home_after_config_dir_seam() {
     );
 
     std::env::remove_var(GROK_HOME_ENV_VAR);
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_and_uninstall_jcode_preserve_existing_string_hook_and_other_sections() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let jcode_home = base.join("jcode-home");
+    fs::create_dir_all(&jcode_home).unwrap();
+    let config_path = jcode_home.join("config.toml");
+    fs::write(
+        &config_path,
+        "# user comment\n[provider]\ndefault = \"claude\"\n\n[hooks]\nturn_end = \"~/bin/notify\"\nsession_start = \"~/bin/custom-session-start\"\n",
+    )
+    .unwrap();
+    std::env::set_var(JCODE_HOME_ENV_VAR, &jcode_home);
+
+    let installed = install_jcode().unwrap();
+    assert_eq!(
+        installed.hook_path,
+        jcode_home.join("hooks").join(JCODE_HOOK_INSTALL_NAME)
+    );
+    assert_eq!(installed.config_path, config_path);
+    assert!(installed.hook_path.is_file());
+
+    let expected_cmd = jcode_hook_command(&installed.hook_path);
+    let after_install = fs::read_to_string(&config_path).unwrap();
+    assert!(after_install.contains("# user comment"));
+    assert!(after_install.contains("[provider]"));
+    assert!(after_install.contains("default = \"claude\""));
+    assert!(after_install.contains("turn_end = \"~/bin/notify\""));
+
+    let doc: toml::Value = toml::from_str(&after_install).unwrap();
+    let session_start = doc["hooks"]["session_start"].as_array().unwrap();
+    assert_eq!(session_start.len(), 2);
+    assert_eq!(
+        session_start[0].as_str(),
+        Some("~/bin/custom-session-start")
+    );
+    assert_eq!(session_start[1].as_str(), Some(expected_cmd.as_str()));
+
+    // Reinstalling is idempotent and does not duplicate Herdr's entry.
+    install_jcode().unwrap();
+    let after_reinstall: toml::Value =
+        toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    let session_start_again = after_reinstall["hooks"]["session_start"]
+        .as_array()
+        .unwrap();
+    assert_eq!(session_start_again.len(), 2);
+
+    // Uninstall removes only Herdr's entry and restores the user's hook + sections.
+    let result = uninstall_jcode().unwrap();
+    assert!(result.removed_hook_file);
+    assert!(result.updated_config);
+    assert!(!installed.hook_path.exists());
+
+    let after_uninstall = fs::read_to_string(&config_path).unwrap();
+    assert!(after_uninstall.contains("# user comment"));
+    assert!(after_uninstall.contains("default = \"claude\""));
+    assert!(after_uninstall.contains("turn_end = \"~/bin/notify\""));
+    let doc_after: toml::Value = toml::from_str(&after_uninstall).unwrap();
+    assert_eq!(
+        doc_after["hooks"]["session_start"].as_str(),
+        Some("~/bin/custom-session-start")
+    );
+
+    // Second uninstall is a clean no-op.
+    let second = uninstall_jcode().unwrap();
+    assert!(!second.removed_hook_file);
+    assert!(!second.updated_config);
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_and_uninstall_jcode_preserve_existing_array_hooks() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let jcode_home = base.join("jcode-home");
+    fs::create_dir_all(&jcode_home).unwrap();
+    let config_path = jcode_home.join("config.toml");
+    fs::write(
+        &config_path,
+        "[hooks]\nsession_start = [\"~/bin/first\", \"~/bin/second\"]\n",
+    )
+    .unwrap();
+    std::env::set_var(JCODE_HOME_ENV_VAR, &jcode_home);
+
+    let installed = install_jcode().unwrap();
+    let expected_cmd = jcode_hook_command(&installed.hook_path);
+    let doc: toml::Value = toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    let entries: Vec<&str> = doc["hooks"]["session_start"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(entries, vec!["~/bin/first", "~/bin/second", &expected_cmd]);
+
+    let uninstalled = uninstall_jcode().unwrap();
+    assert!(uninstalled.removed_hook_file);
+    assert!(uninstalled.updated_config);
+    let doc_after: toml::Value =
+        toml::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
+    let remaining: Vec<&str> = doc_after["hooks"]["session_start"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(remaining, vec!["~/bin/first", "~/bin/second"]);
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_and_uninstall_jcode_create_and_clean_up_hooks_section() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let jcode_home = base.join("jcode-home");
+    fs::create_dir_all(&jcode_home).unwrap();
+    std::env::set_var(JCODE_HOME_ENV_VAR, &jcode_home);
+
+    let installed = install_jcode().unwrap();
+    let doc: toml::Value =
+        toml::from_str(&fs::read_to_string(&installed.config_path).unwrap()).unwrap();
+    assert_eq!(
+        doc["hooks"]["session_start"].as_str(),
+        Some(jcode_hook_command(&installed.hook_path).as_str())
+    );
+
+    let uninstalled = uninstall_jcode().unwrap();
+    assert!(uninstalled.removed_hook_file);
+    assert!(uninstalled.updated_config);
+    let doc_after: toml::Value =
+        toml::from_str(&fs::read_to_string(&installed.config_path).unwrap()).unwrap();
+    assert!(doc_after.get("hooks").is_none());
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn install_jcode_errors_when_dir_missing_or_config_invalid_without_writing_hook() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let missing = base.join("missing-jcode");
+    std::env::set_var(JCODE_HOME_ENV_VAR, &missing);
+    let err = install_jcode().unwrap_err().to_string();
+    assert!(err.contains("jcode config directory not found"));
+
+    let bad = base.join("bad-jcode");
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(bad.join("config.toml"), "[hooks]\nsession_start = 42\n").unwrap();
+    std::env::set_var(JCODE_HOME_ENV_VAR, &bad);
+    assert!(install_jcode().is_err());
+    assert!(!bad.join("hooks").join(JCODE_HOOK_INSTALL_NAME).exists());
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[test]
+fn jcode_integration_status_validates_config_registration() {
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let jcode_home = base.join("jcode-home");
+    fs::create_dir_all(&jcode_home).unwrap();
+    std::env::set_var(JCODE_HOME_ENV_VAR, &jcode_home);
+
+    let status = experimental_jcode_integration_status().unwrap();
+    assert_eq!(status.state, IntegrationStatusKind::NotInstalled);
+
+    let installed = install_jcode().unwrap();
+    let status = experimental_jcode_integration_status().unwrap();
+    assert_eq!(status.state, IntegrationStatusKind::Current);
+    assert_eq!(status.installed_version, Some(JCODE_INTEGRATION_VERSION));
+
+    // Removing config.toml marks status as Outdated (needs repair).
+    fs::remove_file(&installed.config_path).unwrap();
+    assert_eq!(
+        experimental_jcode_integration_status().unwrap().state,
+        IntegrationStatusKind::Outdated
+    );
+
+    // Config without Herdr's exact command also marks Outdated.
+    fs::write(
+        &installed.config_path,
+        "[hooks]\nsession_start = \"~/bin/other\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        experimental_jcode_integration_status().unwrap().state,
+        IntegrationStatusKind::Outdated
+    );
+
+    // Reinstall repairs config and returns to Current.
+    install_jcode().unwrap();
+    assert_eq!(
+        experimental_jcode_integration_status().unwrap().state,
+        IntegrationStatusKind::Current
+    );
+
+    clear_integration_path_env();
+    let _ = fs::remove_dir_all(base);
+}
+
+#[cfg(unix)]
+#[test]
+fn jcode_session_hook_reports_session_start_over_unix_socket() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+    use std::process::Command;
+
+    let _lock = integration_env_lock();
+    let base = unique_base();
+    let jcode_home = base.join("jcode-home");
+    fs::create_dir_all(&jcode_home).unwrap();
+    std::env::set_var(JCODE_HOME_ENV_VAR, &jcode_home);
+
+    let installed = install_jcode().unwrap();
+    let socket_path = base.join("herdr.sock");
+    let listener = UnixListener::bind(&socket_path).unwrap();
+
+    let cases = [
+        ("create", "ses_create_1", Some("startup")),
+        ("attach", "ses_attach_2", Some("startup")),
+        ("resume", "ses_resume_3", Some("resume")),
+    ];
+
+    let server_handle = std::thread::spawn(move || {
+        let mut received = Vec::new();
+        for _ in 0..3 {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            received.push(line);
+        }
+        received
+    });
+
+    for (raw_source, session_id, _) in cases {
+        let output = Command::new("sh")
+            .arg(&installed.hook_path)
+            .arg("session")
+            .env("HERDR_ENV", "1")
+            .env("HERDR_SOCKET_PATH", &socket_path)
+            .env("HERDR_PANE_ID", "w1:p2")
+            .env("JCODE_HOOK_EVENT", "session_start")
+            .env("JCODE_HOOK_SESSION_ID", session_id)
+            .env("JCODE_HOOK_SOURCE", raw_source)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.is_empty());
+        assert!(output.stderr.is_empty());
+    }
+
+    // Non-session_start events and non-Herdr environments must be silent no-ops.
+    let ignored = Command::new("sh")
+        .arg(&installed.hook_path)
+        .arg("session")
+        .env("HERDR_ENV", "1")
+        .env("HERDR_SOCKET_PATH", &socket_path)
+        .env("HERDR_PANE_ID", "w1:p2")
+        .env("JCODE_HOOK_EVENT", "turn_start")
+        .env("JCODE_HOOK_SESSION_ID", "ses_ignored")
+        .output()
+        .unwrap();
+    assert!(ignored.status.success());
+
+    let lines = server_handle.join().unwrap();
+    assert_eq!(lines.len(), 3);
+    let mut prev_seq = 0u64;
+    for (line, (_, expected_session_id, expected_source)) in lines.iter().zip(cases.iter()) {
+        let payload: Value = serde_json::from_str(line).unwrap();
+        assert!(payload["id"].as_str().unwrap().starts_with("herdr:jcode:"));
+        assert_eq!(payload["method"], "pane.report_agent_session");
+        assert_eq!(payload["params"]["pane_id"], "w1:p2");
+        assert_eq!(payload["params"]["source"], "herdr:jcode");
+        assert_eq!(payload["params"]["agent"], "jcode");
+        assert_eq!(payload["params"]["agent_session_id"], *expected_session_id);
+        assert_eq!(
+            payload["params"]["session_start_source"].as_str(),
+            *expected_source
+        );
+        let seq = payload["params"]["seq"].as_u64().unwrap();
+        assert!(seq > prev_seq);
+        prev_seq = seq;
+    }
+
     clear_integration_path_env();
     let _ = fs::remove_dir_all(base);
 }

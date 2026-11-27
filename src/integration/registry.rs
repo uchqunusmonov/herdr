@@ -515,6 +515,32 @@ pub(crate) fn experimental_letta_integration_status() -> Option<super::Experimen
     })
 }
 
+/// Jcode is intentionally kept out of the frozen client endpoint
+/// `IntegrationTarget` enum so published generation-1 clients never receive an
+/// unknown variant. It is installable and reportable as a CLI target until the
+/// agent registry replaces the enum-keyed registry.
+pub(crate) fn experimental_jcode_integration_status() -> Option<super::ExperimentalIntegrationStatus>
+{
+    let path = jcode_dir()
+        .ok()?
+        .join("hooks")
+        .join(super::JCODE_HOOK_INSTALL_NAME);
+    let (mut state, installed_version) =
+        integration_state_for_path(&path, super::JCODE_INTEGRATION_VERSION);
+    if state == super::IntegrationStatusKind::Current
+        && !super::targets::jcode_hook_config_is_valid(&path)
+    {
+        state = super::IntegrationStatusKind::Outdated;
+    }
+    Some(super::ExperimentalIntegrationStatus {
+        label: "jcode",
+        path,
+        state,
+        installed_version,
+        expected_version: super::JCODE_INTEGRATION_VERSION,
+    })
+}
+
 pub(crate) fn parse_integration_version(content: &str) -> Option<u32> {
     content.lines().find_map(|line| {
         let marker_line = line

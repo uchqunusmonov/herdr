@@ -1,0 +1,127 @@
+id = "jcode"
+version = "2026.11.27.1"
+min_engine_version = 3
+updated_at = "2026-11-27T00:00:00Z"
+aliases = ["j-code"]
+
+# Evidence: Jcode TUI chrome and docs/HERDR.md contract.
+#
+# Jcode renders a numbered prompt (`<N>>` when idle, `<N>…` while processing)
+# above a context-usage footer containing `% used`. While actively working it
+# also displays a braille spinner with activity text (`waiting for response…`,
+# `thinking…`, `streaming…`, etc.). Permission, approval, and interactive
+# confirmation prompts display explicit confirm/cancel controls and outrank
+# working/idle chrome.
+
+[[rules]]
+id = "osc_progress_blocked"
+state = "blocked"
+priority = 1300
+region = "osc_progress"
+visible_blocker = true
+regex = ['^4;3(?:;|$)']
+
+[[rules]]
+id = "osc_title_blocked"
+state = "blocked"
+priority = 1250
+region = "osc_title"
+visible_blocker = true
+contains = ["Action Required"]
+
+[[rules]]
+id = "confirmation_dialog_blocked"
+state = "blocked"
+priority = 1200
+region = "bottom_non_empty_lines(16)"
+visible_blocker = true
+any = [
+  { all = [
+    { any = [
+      { contains = ["esc to cancel"] },
+      { contains = ["esc cancel"] },
+    ] },
+    { any = [
+      { contains = ["enter to confirm"] },
+      { contains = ["enter to select"] },
+      { contains = ["enter to submit"] },
+      { contains = ["enter confirm"] },
+      { contains = ["enter select"] },
+      { contains = ["enter submit"] },
+    ] },
+  ] },
+  { all = [
+    { any = [
+      { contains = ["permission required"] },
+      { contains = ["allow tool"] },
+      { contains = ["approve tool"] },
+      { contains = ["confirm action"] },
+    ] },
+    { any = [
+      { contains = ["[y/n]"] },
+      { contains = ["(y/n)"] },
+      { contains = ["esc to cancel"] },
+      { contains = ["enter to confirm"] },
+    ] },
+  ] },
+]
+
+[[rules]]
+id = "osc_progress_working"
+state = "working"
+priority = 1100
+region = "osc_progress"
+visible_working = true
+regex = ['^4;1(?:;|$)']
+
+[[rules]]
+id = "osc_title_working"
+state = "working"
+priority = 1050
+region = "osc_title"
+visible_working = true
+regex = ['(?:^|\s)[\x{2801}-\x{28FF}](?:\s|$)']
+
+[[rules]]
+id = "prompt_processing_working"
+state = "working"
+priority = 950
+region = "bottom_non_empty_lines(8)"
+visible_working = true
+line_regex = ['^\s*\d+…(?:\s|$)']
+any = [
+  { contains = ["% used"] },
+  { contains = ["esc"] },
+  { line_regex = ['^\s*[─━═]{4,}'] },
+]
+
+[[rules]]
+id = "spinner_activity_working"
+state = "working"
+priority = 940
+region = "bottom_non_empty_lines(10)"
+visible_working = true
+line_regex = ['(?i)^\s*[\x{2801}-\x{28FF}]\s+(?:waiting for response|thinking|streaming|connecting|retrying|compacting|running)(?:…|\.\.\.)']
+
+[[rules]]
+id = "prompt_idle"
+state = "idle"
+priority = 200
+region = "bottom_non_empty_lines(8)"
+visible_idle = true
+all = [
+  { line_regex = ['^\s*\d+>(?:\s|$)'] },
+  { contains = ["% used"] },
+]
+not = [
+  { line_regex = ['^\s*\d+…(?:\s|$)'] },
+  { line_regex = ['(?i)^\s*[\x{2801}-\x{28FF}]\s+(?:waiting for response|thinking|streaming|connecting|retrying|compacting|running)(?:…|\.\.\.)'] },
+]
+
+[[rules]]
+id = "osc_progress_idle"
+state = "idle"
+priority = 150
+region = "osc_progress"
+visible_idle = true
+regex = ['^4;0(?:;|$)']

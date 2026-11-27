@@ -47,6 +47,7 @@ pub struct AgentSoundOverrides {
     pub letta: AgentSoundSetting,
     pub maki: AgentSoundSetting,
     pub muse: AgentSoundSetting,
+    pub jcode: AgentSoundSetting,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
@@ -146,6 +147,7 @@ impl AgentSoundOverrides {
             Some(Agent::Letta) => self.letta,
             Some(Agent::Maki) => self.maki,
             Some(Agent::Muse) => self.muse,
+            Some(Agent::Jcode) => self.jcode,
             None => AgentSoundSetting::Default,
         }
     }
@@ -188,6 +190,7 @@ impl Default for AgentSoundOverrides {
             letta: AgentSoundSetting::Default,
             maki: AgentSoundSetting::Default,
             muse: AgentSoundSetting::Default,
+            jcode: AgentSoundSetting::Default,
         }
     }
 }
@@ -227,6 +230,17 @@ claude = "on"
         assert_eq!(config.ui.sound.agents.claude, AgentSoundSetting::On);
         assert_eq!(config.ui.sound.agents.pi, AgentSoundSetting::Default);
         assert_eq!(config.ui.sound.agents.letta, AgentSoundSetting::Default);
+        assert_eq!(config.ui.sound.agents.jcode, AgentSoundSetting::Default);
+    }
+
+    #[test]
+    fn jcode_sound_override_is_used() {
+        let overrides: AgentSoundOverrides = toml::from_str("jcode = \"on\"").unwrap();
+        assert_eq!(overrides.jcode, AgentSoundSetting::On);
+        assert_eq!(
+            overrides.for_agent(Some(Agent::Jcode)),
+            AgentSoundSetting::On
+        );
     }
 
     #[test]

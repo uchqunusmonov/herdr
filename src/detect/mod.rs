@@ -65,10 +65,11 @@ pub enum Agent {
     Letta,
     Maki,
     Muse,
+    Jcode,
 }
 
 impl Agent {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Pi,
         Self::Claude,
         Self::Codex,
@@ -93,9 +94,10 @@ impl Agent {
         Self::Letta,
         Self::Maki,
         Self::Muse,
+        Self::Jcode,
     ];
 
-    pub const SCREEN_MANIFEST_AGENTS: [Self; 22] = [
+    pub const SCREEN_MANIFEST_AGENTS: [Self; 23] = [
         Self::Pi,
         Self::Claude,
         Self::Codex,
@@ -118,6 +120,7 @@ impl Agent {
         Self::Letta,
         Self::Maki,
         Self::Muse,
+        Self::Jcode,
     ];
 }
 
@@ -147,6 +150,7 @@ pub fn agent_label(agent: Agent) -> &'static str {
         Agent::Letta => "letta",
         Agent::Maki => "maki",
         Agent::Muse => "muse",
+        Agent::Jcode => "jcode",
     }
 }
 
@@ -182,6 +186,7 @@ pub fn interactive_agent_executable(agent: Agent) -> &'static str {
         Agent::Letta => "letta",
         Agent::Maki => "maki",
         Agent::Muse => "muse",
+        Agent::Jcode => "jcode",
     }
 }
 
@@ -222,9 +227,20 @@ fn lookup_agent(name: &str) -> Option<Agent> {
         "letta" | "letta-code" | "letta code" => Some(Agent::Letta),
         "maki" => Some(Agent::Maki),
         "muse" | "muse-code" | "muse-cli" => Some(Agent::Muse),
+        "jcode" | "j-code" => Some(Agent::Jcode),
         _ if is_muse_versioned_binary(name) => Some(Agent::Muse),
+        _ if is_jcode_binary(name) => Some(Agent::Jcode),
         _ => None,
     }
+}
+
+fn is_jcode_binary(name: &str) -> bool {
+    let base = path_basename(name);
+    let base = base.strip_suffix(".bin").unwrap_or(base);
+    base == "jcode"
+        || base
+            .strip_prefix("jcode-")
+            .is_some_and(|rest| !rest.is_empty())
 }
 
 /// Muse's install-dir launcher script resolves the active release and execs
@@ -345,6 +361,7 @@ pub(crate) fn session_identity_only_integration(source: &str, agent_label: &str)
         ("herdr:hermes", "hermes")
             | ("herdr:qwen", "qwen")
             | ("herdr:letta", "letta")
+            | ("herdr:jcode", "jcode")
             | ("herdr:antigravity_cli", "agy")
     )
 }
@@ -1037,6 +1054,19 @@ mod tests {
             identify_agent(r"C:\Users\user\muse-bin-0.2.1-R1215.1.exe"),
             Some(Agent::Muse)
         );
+        assert_eq!(identify_agent("jcode"), Some(Agent::Jcode));
+        assert_eq!(identify_agent("j-code"), Some(Agent::Jcode));
+        assert_eq!(identify_agent("jcode-linux-x86_64"), Some(Agent::Jcode));
+        assert_eq!(identify_agent("jcode-linux-x86_64.bin"), Some(Agent::Jcode));
+        assert_eq!(
+            identify_agent("/home/user/.local/bin/jcode-linux-x86_64.bin"),
+            Some(Agent::Jcode)
+        );
+        assert_eq!(
+            identify_agent(r"C:\Users\user\jcode-windows-x86_64.exe"),
+            Some(Agent::Jcode)
+        );
+        assert_eq!(identify_agent("jcode-"), None);
     }
 
     #[test]
@@ -1063,6 +1093,8 @@ mod tests {
         assert_eq!(parse_agent_label("hermes-agent"), Some(Agent::Hermes));
         assert_eq!(parse_agent_label("qwen-code"), Some(Agent::Qwen));
         assert_eq!(parse_agent_label("letta-code"), Some(Agent::Letta));
+        assert_eq!(parse_agent_label("jcode"), Some(Agent::Jcode));
+        assert_eq!(parse_agent_label("j-code"), Some(Agent::Jcode));
         assert_eq!(parse_agent_label("maki"), Some(Agent::Maki));
         assert_eq!(parse_agent_label("kilo-code"), Some(Agent::Kilo));
     }
@@ -1110,6 +1142,7 @@ mod tests {
             (Agent::Letta, "letta"),
             (Agent::Maki, "maki"),
             (Agent::Muse, "muse"),
+            (Agent::Jcode, "jcode"),
         ];
         assert_eq!(expected.len(), Agent::ALL.len());
         for (agent, executable) in expected {
@@ -1140,6 +1173,7 @@ mod tests {
             ("herdr:hermes", "hermes", Agent::Hermes),
             ("herdr:qwen", "qwen", Agent::Qwen),
             ("herdr:letta", "letta", Agent::Letta),
+            ("herdr:jcode", "jcode", Agent::Jcode),
             ("herdr:antigravity_cli", "agy", Agent::Antigravity),
         ] {
             assert!(!full_lifecycle_hook_authority(source, label));
